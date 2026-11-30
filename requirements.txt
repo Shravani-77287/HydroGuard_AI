@@ -1,0 +1,8 @@
+streamlit
+python-dotenv
+langgraph
+langchain-groq
+pandas
+numpy
+networkx
+plotly
