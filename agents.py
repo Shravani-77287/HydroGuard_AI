@@ -2,11 +2,15 @@ import os
 import time
 from typing import TypedDict
 from langgraph.graph import StateGraph, END
-from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_groq import ChatGroq
 from langgraph.checkpoint.memory import MemorySaver
+from dotenv import load_dotenv
+
+load_dotenv()
+
+# 2. THE ENTERPRISE CLIPBOARD
 
 # 1. Plug in your Free Gemini Key
-os.environ["GOOGLE_API_KEY"] = "AQ.Ab8RN6IOH8NEueyULC9XbaGwQY1cen1Cy-qfW16JA1ocpTijvw" 
 # 2. THE ENTERPRISE CLIPBOARD
 class WaterGridState(TypedDict):
     # Reactive Variables (For pipe bursts)
@@ -20,7 +24,7 @@ class WaterGridState(TypedDict):
     grid_data: str
     predictive_analysis: str
 
-llm = ChatGoogleGenerativeAI(model="gemini-2.5-flash")
+llm = ChatGroq(model="llama-3.3-70b-versatile", temperature=0.2)
 
 # --- REACTIVE AGENTS (Emergency Response) ---
 def sensor_agent(state: WaterGridState):
