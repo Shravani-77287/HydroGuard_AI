@@ -731,6 +731,7 @@ with st.sidebar:
 
     st.divider()
     st.markdown("### 🔧 Custom Pipe Controls")
+    
     st.markdown("### 🔧 Test a Pipe Leak")
     chosen_segment = st.selectbox(
         "1. Pick Pipe Location",
