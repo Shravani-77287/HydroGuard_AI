@@ -3,7 +3,6 @@ import uuid
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-import networkx as nx
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
@@ -12,16 +11,18 @@ import streamlit as st
 from agents import hydro_brain
 
 try:
-    from sklearn.ensemble import IsolationForest
+    from sklearn.ensemble import IsolationForest, RandomForestClassifier
+    from sklearn.model_selection import train_test_split
+    from sklearn.metrics import accuracy_score
     HAS_SKLEARN = True
 except ImportError:
     HAS_SKLEARN = False
 
 # ==============================================================================
-# 1. PAGE CONFIG & HIGH-CONTRAST COMMAND CENTER STYLING
+# 1. PAGE SETUP & CLEAN, HIGH-CONTRAST STYLING
 # ==============================================================================
 st.set_page_config(
-    page_title="HydroGuard AI | Smart Water Grid Command Center",
+    page_title="HydroGuard AI | Smart Water Leak Control",
     page_icon="💧",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -30,7 +31,7 @@ st.set_page_config(
 st.markdown(
     """
     <style>
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600&display=swap');
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
 
     html, body, [class*="css"] {
         font-family: 'Inter', sans-serif;
@@ -38,7 +39,7 @@ st.markdown(
     #MainMenu {visibility: hidden;}
     footer {visibility: hidden;}
 
-    /* Force Crisp Light Workspace & Guaranteed Dark Text */
+    /* Light Workspace with Sharp Dark Text */
     [data-testid="stAppViewContainer"], [data-testid="stHeader"] {
         background-color: #EEF2F6 !important;
         color: #0F172A !important;
@@ -60,7 +61,7 @@ st.markdown(
         color: #475569 !important;
     }
 
-    /* Styled Tab Bar */
+    /* Navigation Tabs */
     div[data-baseweb="tab-list"] {
         background-color: #FFFFFF;
         padding: 6px 10px;
@@ -76,7 +77,7 @@ st.markdown(
     button[data-baseweb="tab"] p {
         color: #475569 !important;
         font-weight: 600 !important;
-        font-size: 0.90rem !important;
+        font-size: 0.92rem !important;
     }
     button[data-baseweb="tab"][aria-selected="true"] {
         background-color: #EFF6FF !important;
@@ -85,7 +86,7 @@ st.markdown(
         color: #1D4ED8 !important;
     }
 
-    /* Alert & Info Boxes */
+    /* Info & Alert Boxes */
     [data-testid="stMain"] [data-testid="stAlert"] {
         background-color: #FFFFFF !important;
         border: 1px solid #CBD5E1 !important;
@@ -108,7 +109,7 @@ st.markdown(
         font-weight: 600 !important;
     }
 
-    /* Dark Command Sidebar */
+    /* Dark Sidebar */
     [data-testid="stSidebar"] {
         background: linear-gradient(180deg, #0B1120 0%, #111827 100%) !important;
         border-right: 1px solid #1E293B;
@@ -132,7 +133,7 @@ st.markdown(
         color: #F8FAFC !important;
     }
 
-    /* Pulsing Live Beacon Animation */
+    /* Pulsing Status Dot */
     @keyframes pulse-dot {
         0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7); }
         70% { transform: scale(1); box-shadow: 0 0 0 8px rgba(16, 185, 129, 0); }
@@ -152,14 +153,14 @@ st.markdown(
         background: #EF4444; margin-right: 7px; animation: pulse-red 1.4s infinite;
     }
 
-    /* Executive Hero Banner */
+    /* Top Banner */
     .hero-banner {
         background: linear-gradient(125deg, #0B1120 0%, #1E293B 55%, #1E3A8A 100%);
-        padding: 22px 28px;
+        padding: 20px 26px;
         border-radius: 16px;
-        margin-bottom: 18px;
+        margin-bottom: 14px;
         border: 1px solid #334155;
-        box-shadow: 0 10px 25px rgba(15, 23, 42, 0.16);
+        box-shadow: 0 10px 25px rgba(15, 23, 42, 0.14);
     }
     .hero-banner, .hero-banner * {
         color: #FFFFFF !important;
@@ -172,9 +173,8 @@ st.markdown(
         gap: 10px;
     }
     .hero-title {
-        font-size: 1.60rem;
+        font-size: 1.55rem;
         font-weight: 800;
-        letter-spacing: -0.02em;
         margin: 0;
     }
     .hero-badge-live {
@@ -182,34 +182,46 @@ st.markdown(
         border: 1px solid #475569;
         padding: 6px 14px;
         border-radius: 999px;
-        font-family: 'JetBrains Mono', monospace;
         font-size: 0.78rem;
+        font-weight: 600;
     }
     .hero-sub {
-        font-size: 0.92rem;
+        font-size: 0.94rem;
         color: #CBD5E1 !important;
         margin-top: 6px;
     }
     .pill-row {
-        margin-top: 14px;
+        margin-top: 12px;
         display: flex;
         flex-wrap: wrap;
         gap: 8px;
     }
     .pill {
-        background: rgba(255, 255, 255, 0.10);
-        border: 1px solid rgba(255, 255, 255, 0.20);
+        background: rgba(255, 255, 255, 0.12);
+        border: 1px solid rgba(255, 255, 255, 0.22);
         padding: 4px 12px;
         border-radius: 999px;
-        font-size: 0.76rem;
+        font-size: 0.78rem;
         font-weight: 500;
     }
 
-    /* KPI Cards */
+    /* Quick 3-Step Guide Strip */
+    .guide-strip {
+        background: #FFFFFF;
+        border: 1px solid #CBD5E1;
+        border-left: 5px solid #2563EB;
+        border-radius: 12px;
+        padding: 12px 18px;
+        margin-bottom: 16px;
+        font-size: 0.88rem;
+        color: #1E293B !important;
+    }
+
+    /* Summary Cards */
     .kpi-card {
         background: #FFFFFF;
         border-radius: 14px;
-        padding: 16px 20px;
+        padding: 15px 18px;
         border: 1px solid #E2E8F0;
         border-top: 4px solid #2563EB;
         box-shadow: 0 4px 12px rgba(15, 23, 42, 0.05);
@@ -219,24 +231,24 @@ st.markdown(
     .kpi-card.warn { border-top-color: #D97706; background: #FFFDF7; }
     .kpi-card.safe { border-top-color: #059669; }
     .kpi-title {
-        font-size: 0.74rem;
+        font-size: 0.76rem;
         font-weight: 700;
         text-transform: uppercase;
-        letter-spacing: 0.06em;
+        letter-spacing: 0.04em;
         color: #64748B !important;
     }
     .kpi-num {
-        font-size: 1.65rem;
+        font-size: 1.55rem;
         font-weight: 800;
         color: #0F172A !important;
-        margin: 6px 0 4px 0;
+        margin: 5px 0 3px 0;
     }
     .kpi-foot {
         font-size: 0.80rem;
         color: #475569 !important;
     }
 
-    /* Custom AI Agent Cards */
+    /* AI Step Cards */
     .agent-card {
         background: #FFFFFF;
         border: 1px solid #CBD5E1;
@@ -256,9 +268,8 @@ st.markdown(
         margin-bottom: 6px;
     }
     .agent-tag {
-        font-family: 'JetBrains Mono', monospace;
         font-size: 0.72rem;
-        font-weight: 600;
+        font-weight: 700;
         padding: 2px 8px;
         border-radius: 6px;
         background: #F1F5F9;
@@ -266,33 +277,31 @@ st.markdown(
     }
     .agent-title {
         font-weight: 700;
-        font-size: 0.92rem;
+        font-size: 0.95rem;
         color: #0F172A !important;
     }
     .agent-body {
-        font-size: 0.88rem;
-        line-height: 1.5;
+        font-size: 0.90rem;
+        line-height: 1.55;
         color: #1E293B !important;
     }
 
-    /* Section Panel Container */
     .panel-header {
         font-size: 1.05rem;
         font-weight: 700;
         color: #0F172A !important;
-        margin-bottom: 8px;
+        margin-bottom: 10px;
         padding-bottom: 6px;
-        border-bottom: 2px solid #E2E8F0;
+        border-bottom: 2px solid #CBD5E1;
     }
 
-    /* 4-Stage Stepper */
     .step-box {
         background: #FFFFFF;
         border: 1px solid #CBD5E1;
         border-radius: 10px;
         padding: 10px 12px;
         text-align: center;
-        font-size: 0.82rem;
+        font-size: 0.83rem;
         font-weight: 600;
         color: #64748B !important;
     }
@@ -300,7 +309,6 @@ st.markdown(
         background: #EFF6FF;
         border: 1.5px solid #2563EB;
         color: #1D4ED8 !important;
-        box-shadow: 0 2px 8px rgba(37, 99, 235, 0.12);
     }
     .step-done {
         background: #ECFDF5;
@@ -320,13 +328,19 @@ def now_ist() -> str:
 
 
 # ==============================================================================
-# 2. SESSION STATE INITIALIZATION
+# 2. SESSION STATE
 # ==============================================================================
 defaults = {
     "thread_id": f"grid-{uuid.uuid4().hex[:8]}",
     "incident_state": None,
     "awaiting_approval": False,
-    "active_segment": "Valve A and Valve B (Hospital Trunk)",
+    "active_segment": "Valve A and Valve B (Hospital Main Pipe)",
+    "pipe_type": "Cast Iron",
+    "pipe_width_mm": 600,
+    "pipe_age_years": 31,
+    "input_pressure_bar": 2.1,
+    "input_flow_lpm": 820.0,
+    "dataset_row_ref": "Manual Pipe Test",
     "predictive_result": None,
     "dispatch_history": [],
 }
@@ -336,58 +350,139 @@ for k, v in defaults.items():
 
 
 # ==============================================================================
-# 3. HYDRAULIC NETWORK METADATA & VISUAL CHARTS
+# 3. LOAD & ANALYZE THE 1,000-ROW SENSOR DATASET
+# ==============================================================================
+def find_matching_col(df: pd.DataFrame, keywords: list[str]) -> str | None:
+    for col in df.columns:
+        low = col.lower()
+        if any(k in low for k in keywords):
+            return col
+    return None
+
+
+@st.cache_data
+def load_and_train_dataset(csv_path: str = "water_leak_detection_1000_rows.csv", contamination: float = 0.08):
+    csv_found = os.path.exists(csv_path)
+    if csv_found:
+        df = pd.read_csv(csv_path)
+    else:
+        rng = np.random.default_rng(42)
+        df = pd.DataFrame(
+            {
+                "Sensor_ID": [f"S-{i:04d}" for i in range(1, 1001)],
+                "Pipe_Material": rng.choice(["Cast Iron", "Ductile Iron", "HDPE", "PVC", "Steel"], 1000),
+                "Pipe_Diameter_mm": rng.choice([150, 300, 450, 600, 900], 1000),
+                "Pipe_Age_Years": rng.integers(3, 40, 1000),
+                "Pressure_Bar": np.round(rng.normal(4.5, 0.7, 1000), 2),
+                "Flow_Rate_LPM": np.round(rng.normal(350, 110, 1000), 1),
+                "Leak_Status": rng.choice([0, 1], 1000, p=[0.88, 0.12]),
+            }
+        )
+
+    p_col = find_matching_col(df, ["pressure"])
+    f_col = find_matching_col(df, ["flow"])
+    mat_col = find_matching_col(df, ["material", "type", "pipe_type"])
+    wid_col = find_matching_col(df, ["diameter", "width", "size"])
+    age_col = find_matching_col(df, ["age", "year"])
+    target_col = find_matching_col(df, ["leak", "burst", "target", "status", "label", "anomaly"])
+
+    X_encoded = pd.get_dummies(df.drop(columns=[target_col], errors="ignore"), drop_first=True)
+    num_X = X_encoded.select_dtypes(include=[np.number, bool]).fillna(0)
+
+    model_info = {"algo": "Threshold Check", "accuracy": None, "csv_found": csv_found}
+
+    if HAS_SKLEARN and len(num_X.columns) >= 2:
+        iso = IsolationForest(contamination=contamination, random_state=42)
+        iso_preds = iso.fit_predict(num_X)
+        raw_scores = -iso.score_samples(num_X)
+        df["Leak_Risk_%"] = np.round(
+            (raw_scores - raw_scores.min()) / (raw_scores.max() - raw_scores.min() + 1e-6) * 100, 1
+        )
+        df["AI_Result"] = np.where(iso_preds == -1, "Leak Found", "Normal")
+        model_info["algo"] = "Isolation Forest ML"
+
+        if target_col is not None and df[target_col].nunique() == 2:
+            y = df[target_col]
+            if y.dtype == object:
+                y = y.astype(str).str.lower().isin(["1", "yes", "true", "leak", "anomaly"]).astype(int)
+            X_train, X_test, y_train, y_test = train_test_split(num_X, y, test_size=0.2, random_state=42)
+            rf = RandomForestClassifier(n_estimators=100, random_state=42)
+            rf.fit(X_train, y_train)
+            acc = accuracy_score(y_test, rf.predict(X_test))
+            probs = rf.predict_proba(num_X)[:, 1]
+            df["Leak_Risk_%"] = np.round(probs * 100, 1)
+            df["AI_Result"] = np.where(probs >= 0.5, "Leak Found", "Normal")
+            model_info["algo"] = "Random Forest ML"
+            model_info["accuracy"] = round(acc * 100, 1)
+    else:
+        z = np.abs((num_X - num_X.mean()) / (num_X.std() + 1e-6)).max(axis=1)
+        df["Leak_Risk_%"] = np.round(np.clip(z * 25, 0, 100), 1)
+        df["AI_Result"] = np.where(z > 2.2, "Leak Found", "Normal")
+
+    col_map = {
+        "pressure": p_col,
+        "flow": f_col,
+        "material": mat_col,
+        "width": wid_col,
+        "age": age_col,
+        "target": target_col,
+    }
+    return df, col_map, model_info
+
+
+# ==============================================================================
+# 4. CITY WATER ZONES & VISUAL CHARTS
 # ==============================================================================
 PIPE_SEGMENTS = {
-    "Valve A and Valve B (Hospital Trunk)": {
+    "Valve A and Valve B (Hospital Main Pipe)": {
         "nodes": ("Valve A", "Valve B"),
-        "dma": "DMA-01 Central Medical Zone",
+        "zone": "Zone 1: Central Hospital Area",
         "households": 4200,
-        "pipe_spec": "600mm Cast Iron | 31 yrs old",
-        "hospital_risk": "High (Adjacent to District General Hospital)",
     },
-    "Main Reservoir to Valve A (Primary Feeder)": {
+    "Main Reservoir to Valve A (Main Supply Pipe)": {
         "nodes": ("Main Reservoir", "Valve A"),
-        "dma": "DMA-00 Bulk Transmission",
+        "zone": "Zone 0: Main Water Tank Line",
         "households": 11500,
-        "pipe_spec": "900mm Prestressed Concrete | 28 yrs old",
-        "hospital_risk": "Critical (Primary Hospital Source)",
     },
     "Valve B to Madhapur Sector 4": {
         "nodes": ("Valve B", "Madhapur Sector 4"),
-        "dma": "DMA-02 West Residential",
+        "zone": "Zone 2: Madhapur Homes",
         "households": 6800,
-        "pipe_spec": "450mm Ductile Iron | 19 yrs old",
-        "hospital_risk": "Low (Isolated via Valve B)",
     },
-    "East Ring Main to Gachibowli Hub": {
-        "nodes": ("East Ring Main", "Gachibowli Hub"),
-        "dma": "DMA-03 IT Corridor & Commercial",
+    "East Ring Backup to Gachibowli Hub": {
+        "nodes": ("East Ring Backup", "Gachibowli Hub"),
+        "zone": "Zone 3: Gachibowli Offices & Homes",
         "households": 5400,
-        "pipe_spec": "500mm Steel | 14 yrs old",
-        "hospital_risk": "Low (Independent Ring Feed)",
     },
 }
 
+PIPE_MATERIALS = [
+    "Cast Iron",
+    "Ductile Iron",
+    "HDPE",
+    "PVC",
+    "Prestressed Concrete",
+    "Galvanized Steel",
+]
 
-def build_scada_gauges(is_burst: bool, is_isolated: bool) -> go.Figure:
-    pressure_val = 2.2 if (is_burst and not is_isolated) else (4.35 if is_isolated else 4.8)
-    flow_surge_val = 840 if (is_burst and not is_isolated) else (340 if is_isolated else 310)
+
+def build_scada_gauges(is_burst: bool, is_isolated: bool, pressure_bar: float, flow_lpm: float) -> go.Figure:
+    disp_pressure = pressure_bar if (is_burst and not is_isolated) else (4.35 if is_isolated else 4.80)
+    disp_flow = flow_lpm if (is_burst and not is_isolated) else (340.0 if is_isolated else 310.0)
     hospital_val = 4.15 if is_burst else 4.25
 
     fig = go.Figure()
-
     fig.add_trace(
         go.Indicator(
             mode="gauge+number+delta",
-            value=pressure_val,
+            value=disp_pressure,
             delta={"reference": 4.8, "valueformat": ".2f"},
-            title={"text": "Trunk Pressure (Bar)", "font": {"size": 13, "color": "#0F172A"}},
+            title={"text": "Main Pipe Pressure (Bar)", "font": {"size": 13, "color": "#0F172A"}},
             number={"font": {"size": 24, "color": "#0F172A"}, "suffix": " Bar"},
             domain={"x": [0.0, 0.30], "y": [0, 1]},
             gauge={
                 "axis": {"range": [0, 6], "tickcolor": "#475569"},
-                "bar": {"color": "#DC2626" if pressure_val < 3.0 else "#2563EB"},
+                "bar": {"color": "#DC2626" if disp_pressure < 3.0 else "#2563EB"},
                 "steps": [
                     {"range": [0, 2.5], "color": "#FEE2E2"},
                     {"range": [2.5, 4.0], "color": "#FEF3C7"},
@@ -396,32 +491,30 @@ def build_scada_gauges(is_burst: bool, is_isolated: bool) -> go.Figure:
             },
         )
     )
-
     fig.add_trace(
         go.Indicator(
             mode="gauge+number+delta",
-            value=flow_surge_val,
+            value=disp_flow,
             delta={"reference": 310, "increasing": {"color": "#DC2626"}, "decreasing": {"color": "#059669"}},
-            title={"text": "Grid Flow Rate (L/min)", "font": {"size": 13, "color": "#0F172A"}},
+            title={"text": "Water Speed (Litres/min)", "font": {"size": 13, "color": "#0F172A"}},
             number={"font": {"size": 24, "color": "#0F172A"}},
             domain={"x": [0.35, 0.65], "y": [0, 1]},
             gauge={
-                "axis": {"range": [0, 1000], "tickcolor": "#475569"},
-                "bar": {"color": "#DC2626" if flow_surge_val > 600 else "#0284C7"},
+                "axis": {"range": [0, 1200], "tickcolor": "#475569"},
+                "bar": {"color": "#DC2626" if disp_flow > 600 else "#0284C7"},
                 "steps": [
                     {"range": [0, 450], "color": "#E0F2FE"},
-                    {"range": [450, 700], "color": "#FEF3C7"},
-                    {"range": [700, 1000], "color": "#FEE2E2"},
+                    {"range": [450, 750], "color": "#FEF3C7"},
+                    {"range": [750, 1200], "color": "#FEE2E2"},
                 ],
             },
         )
     )
-
     fig.add_trace(
         go.Indicator(
             mode="gauge+number",
             value=hospital_val,
-            title={"text": "Hospital Feed (Bar)", "font": {"size": 13, "color": "#0F172A"}},
+            title={"text": "Hospital Water Pressure", "font": {"size": 13, "color": "#0F172A"}},
             number={"font": {"size": 24, "color": "#059669"}, "suffix": " Bar"},
             domain={"x": [0.70, 1.0], "y": [0, 1]},
             gauge={
@@ -434,54 +527,57 @@ def build_scada_gauges(is_burst: bool, is_isolated: bool) -> go.Figure:
             },
         )
     )
-
-    fig.update_layout(
-        height=185,
-        margin=dict(l=15, r=15, t=30, b=10),
-        paper_bgcolor="#FFFFFF",
-    )
+    fig.update_layout(height=180, margin=dict(l=15, r=15, t=30, b=10), paper_bgcolor="#FFFFFF")
     return fig
 
 
-def build_digital_twin_map(breached_segment: str | None = None, isolated: bool = False) -> go.Figure:
+def build_digital_twin_map(
+    breached_segment: str | None,
+    isolated: bool,
+    pipe_type: str,
+    pipe_width_mm: int,
+    pipe_age: int,
+) -> go.Figure:
     nodes = {
-        "Main Reservoir": {"pos": (0.0, 2.2), "role": "Treated Water Source", "p": "5.2 Bar"},
-        "Valve A": {"pos": (2.0, 3.0), "role": "Hospital Priority Junction", "p": "4.8 Bar"},
-        "District Hospital": {"pos": (4.0, 3.9), "role": "Critical Facility (24x7)", "p": "4.2 Bar"},
-        "Valve B": {"pos": (4.0, 2.0), "role": "Distribution Control Valve", "p": "4.5 Bar"},
-        "East Ring Main": {"pos": (2.0, 0.7), "role": "Redundant Bypass Line", "p": "4.6 Bar"},
-        "Madhapur Sector 4": {"pos": (6.2, 2.5), "role": "Residential DMA-02", "p": "3.9 Bar"},
-        "Gachibowli Hub": {"pos": (6.2, 0.7), "role": "Commercial DMA-03", "p": "4.0 Bar"},
+        "Main Reservoir": {"pos": (0.0, 2.2), "role": "Main City Water Tank", "p": "5.2 Bar"},
+        "Valve A": {"pos": (2.0, 3.0), "role": "Hospital Junction Valve", "p": "4.8 Bar"},
+        "District Hospital": {"pos": (4.0, 3.9), "role": "Hospital (24x7 Priority)", "p": "4.2 Bar"},
+        "Valve B": {"pos": (4.0, 2.0), "role": "Area Control Valve", "p": "4.5 Bar"},
+        "East Ring Backup": {"pos": (2.0, 0.7), "role": "Backup Water Pipe", "p": "4.6 Bar"},
+        "Madhapur Sector 4": {"pos": (6.2, 2.5), "role": "Residential Area", "p": "3.9 Bar"},
+        "Gachibowli Hub": {"pos": (6.2, 0.7), "role": "Offices & Homes", "p": "4.0 Bar"},
     }
 
     edges = [
-        ("Main Reservoir", "Valve A", "28 yrs | Primary Feeder"),
-        ("Main Reservoir", "East Ring Main", "12 yrs | Bypass Feeder"),
-        ("Valve A", "District Hospital", "8 yrs | Protected Hospital Line"),
-        ("Valve A", "Valve B", "31 yrs | Aging Cast Iron Trunk"),
-        ("East Ring Main", "Valve B", "10 yrs | Emergency Cross-Connect"),
-        ("Valve B", "Madhapur Sector 4", "19 yrs | Distribution Main"),
-        ("East Ring Main", "Gachibowli Hub", "14 yrs | Commercial Main"),
+        ("Main Reservoir", "Valve A", "Main Supply Pipe"),
+        ("Main Reservoir", "East Ring Backup", "Backup Supply Pipe"),
+        ("Valve A", "District Hospital", "Hospital Protected Pipe"),
+        ("Valve A", "Valve B", "Hospital Main Pipe"),
+        ("East Ring Backup", "Valve B", "Emergency Backup Link"),
+        ("Valve B", "Madhapur Sector 4", "Madhapur Area Pipe"),
+        ("East Ring Backup", "Gachibowli Hub", "Gachibowli Area Pipe"),
     ]
 
     breached_pair = set(PIPE_SEGMENTS[breached_segment]["nodes"]) if breached_segment else set()
     fig = go.Figure()
 
-    for u, v, spec in edges:
+    for u, v, role in edges:
         x0, y0 = nodes[u]["pos"]
         x1, y1 = nodes[v]["pos"]
         is_hit = bool(breached_pair) and ({u, v} == breached_pair)
 
         if is_hit and not isolated:
-            color, width, dash, label = "#DC2626", 7, "dash", "ACTIVE BURST (PRESSURE DROP)"
+            color, width, dash = "#DC2626", 7, "dash"
+            spec_txt = f"PIPE BROKEN! | {pipe_width_mm}mm {pipe_type} ({pipe_age} yrs old)"
         elif is_hit and isolated:
-            color, width, dash, label = "#D97706", 5, "dot", "ISOLATED (CREW DISPATCHED)"
+            color, width, dash = "#D97706", 5, "dot"
+            spec_txt = f"VALVE CLOSED FOR REPAIR | {pipe_width_mm}mm {pipe_type}"
         elif {u, v} == {"Valve A", "District Hospital"}:
-            color, width, dash, label = "#059669", 6, "solid", "PROTECTED HOSPITAL FEED"
-        elif is_isolated and {u, v} == {"East Ring Main", "Valve B"}:
-            color, width, dash, label = "#2563EB", 5, "solid", "ACTIVE BYPASS REROUTE"
+            color, width, dash, spec_txt = "#059669", 6, "solid", "HOSPITAL WATER PROTECTED"
+        elif is_isolated and {u, v} == {"East Ring Backup", "Valve B"}:
+            color, width, dash, spec_txt = "#2563EB", 5, "solid", "BACKUP WATER ROUTE ON"
         else:
-            color, width, dash, label = "#94A3B8", 3.5, "solid", "NORMAL FLOW"
+            color, width, dash, spec_txt = "#94A3B8", 3.5, "solid", f"{role} | Working Fine"
 
         fig.add_trace(
             go.Scatter(
@@ -490,7 +586,7 @@ def build_digital_twin_map(breached_segment: str | None = None, isolated: bool =
                 mode="lines",
                 line=dict(color=color, width=width, dash=dash),
                 hoverinfo="text",
-                text=f"<b>{u} ↔ {v}</b><br>{spec}<br>Status: {label}",
+                text=f"<b>{u} ↔ {v}</b><br>{spec_txt}",
                 showlegend=False,
             )
         )
@@ -500,7 +596,7 @@ def build_digital_twin_map(breached_segment: str | None = None, isolated: bool =
         x, y = attr["pos"]
         nx_x.append(x)
         nx_y.append(y)
-        nx_hover.append(f"<b>{name}</b><br>{attr['role']}<br>Nominal Pressure: {attr['p']}")
+        nx_hover.append(f"<b>{name}</b><br>{attr['role']}<br>Normal Pressure: {attr['p']}")
         if name == "District Hospital":
             nx_col.append("#059669")
             nx_size.append(28)
@@ -514,7 +610,6 @@ def build_digital_twin_map(breached_segment: str | None = None, isolated: bool =
             nx_col.append("#1E293B")
             nx_size.append(20)
 
-    # Outer halo ring for visual depth
     fig.add_trace(
         go.Scatter(
             x=nx_x,
@@ -525,7 +620,6 @@ def build_digital_twin_map(breached_segment: str | None = None, isolated: bool =
             showlegend=False,
         )
     )
-
     fig.add_trace(
         go.Scatter(
             x=nx_x,
@@ -540,9 +634,8 @@ def build_digital_twin_map(breached_segment: str | None = None, isolated: bool =
             showlegend=False,
         )
     )
-
     fig.update_layout(
-        height=350,
+        height=340,
         margin=dict(l=15, r=15, t=15, b=15),
         paper_bgcolor="#FFFFFF",
         plot_bgcolor="#F8FAFC",
@@ -552,176 +645,158 @@ def build_digital_twin_map(breached_segment: str | None = None, isolated: bool =
     return fig
 
 
-def build_pressure_trend_chart(is_burst: bool, is_isolated: bool) -> go.Figure:
-    hours = [f"{h:02d}:00" for h in range(0, 24)]
-    normal_pressure = [
-        4.9, 5.0, 5.1, 5.1, 4.9, 4.6, 4.3, 4.1, 4.2, 4.4, 4.5, 4.6,
-        4.6, 4.5, 4.5, 4.6, 4.4, 4.2, 4.1, 4.3, 4.5, 4.7, 4.8, 4.9,
-    ]
-    live_pressure = list(normal_pressure)
-    if is_burst and not is_isolated:
-        for i in range(18, 24):
-            live_pressure[i] = round(2.1 + (i % 2) * 0.2, 2)
-    elif is_isolated:
-        live_pressure[18] = 2.2
-        live_pressure[19] = 2.4
-        for i in range(20, 24):
-            live_pressure[i] = 4.35
-
-    fig = go.Figure()
-    fig.add_trace(
-        go.Scatter(
-            x=hours,
-            y=normal_pressure,
-            name="Expected Baseline (Bar)",
-            line=dict(color="#64748B", width=2, dash="dot"),
-        )
-    )
-    fig.add_trace(
-        go.Scatter(
-            x=hours,
-            y=live_pressure,
-            name="Live SCADA Sensor (Bar)",
-            line=dict(color="#DC2626" if (is_burst and not is_isolated) else "#2563EB", width=3),
-            fill="tozeroy",
-            fillcolor="rgba(220, 38, 38, 0.10)" if (is_burst and not is_isolated) else "rgba(37, 99, 235, 0.10)",
-        )
-    )
-    fig.add_hline(
-        y=2.0,
-        line_dash="dash",
-        line_color="#D97706",
-        annotation_text="Backflow Contamination Limit (2.0 Bar)",
-        annotation_position="bottom right",
-    )
-    fig.update_layout(
-        height=240,
-        margin=dict(l=15, r=15, t=25, b=15),
-        paper_bgcolor="#FFFFFF",
-        plot_bgcolor="#F8FAFC",
-        yaxis_title="Pressure (Bar)",
-        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
-    )
-    return fig
-
-
-# ==============================================================================
-# 4. ML ANOMALY ENGINE (USES water_leak_detection_1000_rows.csv)
-# ==============================================================================
-@st.cache_data
-def load_and_score_sensors(csv_path: str = "water_leak_detection_1000_rows.csv", contamination: float = 0.06) -> pd.DataFrame:
-    if os.path.exists(csv_path):
-        df = pd.read_csv(csv_path)
-    else:
-        rng = np.random.default_rng(42)
-        df = pd.DataFrame(
-            {
-                "Sensor_ID": [f"HYD-S{i:03d}" for i in range(1, 251)],
-                "Zone": rng.choice(["DMA-01 Central", "DMA-02 Madhapur", "DMA-03 Gachibowli"], 250),
-                "Pressure_Bar": np.round(rng.normal(4.6, 0.45, 250), 2),
-                "Flow_Rate_LPM": np.round(rng.normal(320, 40, 250), 1),
-                "Acoustic_Noise_dB": np.round(rng.normal(38, 6, 250), 1),
-            }
-        )
-        df.loc[[12, 48, 95, 144, 210], "Pressure_Bar"] = [1.85, 2.05, 1.70, 2.15, 1.90]
-        df.loc[[12, 48, 95, 144, 210], "Flow_Rate_LPM"] = [810.0, 760.0, 920.0, 740.0, 860.0]
-
-    num_cols = df.select_dtypes(include=[np.number]).columns.tolist()
-    if len(num_cols) >= 2:
-        X = df[num_cols].fillna(df[num_cols].median())
-        if HAS_SKLEARN:
-            model = IsolationForest(contamination=contamination, random_state=42)
-            preds = model.fit_predict(X)
-            scores = -model.score_samples(X)
-            df["Risk_Score"] = np.round((scores - scores.min()) / (scores.max() - scores.min() + 1e-6) * 100, 1)
-            df["AI_Classification"] = np.where(preds == -1, "Leak Anomaly", "Normal")
-        else:
-            z = np.abs((X - X.mean()) / (X.std() + 1e-6)).max(axis=1)
-            df["Risk_Score"] = np.round(np.clip(z * 25, 0, 100), 1)
-            df["AI_Classification"] = np.where(z > 2.3, "Leak Anomaly", "Normal")
-    else:
-        df["Risk_Score"] = 10.0
-        df["AI_Classification"] = "Normal"
-
-    return df
-
-
-def trigger_emergency_pipeline(segment_name: str):
+def trigger_emergency_pipeline(
+    segment_name: str,
+    pipe_type: str,
+    pipe_width_mm: int,
+    pipe_age_years: int,
+    pressure_bar: float,
+    flow_lpm: float,
+    row_ref: str = "Manual Pipe Test",
+):
     st.session_state.active_segment = segment_name
+    st.session_state.pipe_type = pipe_type
+    st.session_state.pipe_width_mm = pipe_width_mm
+    st.session_state.pipe_age_years = pipe_age_years
+    st.session_state.input_pressure_bar = pressure_bar
+    st.session_state.input_flow_lpm = flow_lpm
+    st.session_state.dataset_row_ref = row_ref
     st.session_state.thread_id = f"grid-{uuid.uuid4().hex[:8]}"
+
     config = {"configurable": {"thread_id": st.session_state.thread_id}}
-    with st.spinner("Executing Sensor → Diagnostic → Orchestrator AI Agents..."):
-        res = hydro_brain.invoke({"simulated_location": segment_name}, config=config)
+    payload = {
+        "simulated_location": segment_name,
+        "pipe_type": pipe_type,
+        "pipe_width_mm": int(pipe_width_mm),
+        "pipe_age_years": int(pipe_age_years),
+        "measured_pressure_bar": float(pressure_bar),
+        "measured_flow_lpm": float(flow_lpm),
+        "dataset_row_ref": row_ref,
+    }
+    with st.spinner(f"Checking {pipe_width_mm}mm {pipe_type} pipe leak & planning hospital protection..."):
+        res = hydro_brain.invoke(payload, config=config)
         st.session_state.incident_state = res
         st.session_state.awaiting_approval = True
 
 
 # ==============================================================================
-# 5. SIDEBAR CONTROL CONSOLE
+# 5. LOAD 1,000-ROW DATASET & SIDEBAR CONTROLS
 # ==============================================================================
+df_sensors, col_map, model_info = load_and_train_dataset()
+leaks_only_df = df_sensors[df_sensors["AI_Result"] == "Leak Found"]
+
 with st.sidebar:
     st.markdown("## 💧 HydroGuard AI")
-    st.caption("Smart City Water Digital Twin & Autonomous Grid Orchestrator")
+    st.caption("Smart City Water Leak Control System")
     st.divider()
 
-    st.markdown("### 🚨 Emergency Burst Simulator")
+    st.markdown("### 🔧 Test a Pipe Leak")
     chosen_segment = st.selectbox(
-        "Target Pipeline Segment",
+        "1. Pick Pipe Location",
         options=list(PIPE_SEGMENTS.keys()),
         index=list(PIPE_SEGMENTS.keys()).index(st.session_state.active_segment),
     )
-    seg_meta = PIPE_SEGMENTS[chosen_segment]
-    st.caption(
-        f"**Zone:** {seg_meta['dma']}  \n"
-        f"**Pipe Spec:** {seg_meta['pipe_spec']}  \n"
-        f"**Population Served:** ~{seg_meta['households']:,} homes"
+
+    chosen_pipe_type = st.selectbox(
+        "2. Pipe Material",
+        options=PIPE_MATERIALS,
+        index=PIPE_MATERIALS.index(st.session_state.pipe_type) if st.session_state.pipe_type in PIPE_MATERIALS else 0,
     )
+
+    chosen_pipe_width = st.slider(
+        "3. Pipe Width (mm)",
+        min_value=100,
+        max_value=1200,
+        value=int(st.session_state.pipe_width_mm),
+        step=50,
+    )
+
+    chosen_pipe_age = st.slider(
+        "4. Pipe Age (Years)",
+        min_value=1,
+        max_value=50,
+        value=int(st.session_state.pipe_age_years),
+    )
+
+    c_p, c_f = st.columns(2)
+    with c_p:
+        chosen_pressure = st.number_input(
+            "Pressure (Bar)",
+            min_value=0.5,
+            max_value=6.0,
+            value=float(st.session_state.input_pressure_bar),
+            step=0.1,
+        )
+    with c_f:
+        chosen_flow = st.number_input(
+            "Flow (L/min)",
+            min_value=50.0,
+            max_value=1500.0,
+            value=float(st.session_state.input_flow_lpm),
+            step=25.0,
+        )
 
     c_btn1, c_btn2 = st.columns(2)
     with c_btn1:
-        if st.button("Simulate Burst", type="primary", use_container_width=True):
-            trigger_emergency_pipeline(chosen_segment)
+        if st.button("Test Pipe Leak", type="primary", use_container_width=True):
+            trigger_emergency_pipeline(
+                chosen_segment,
+                chosen_pipe_type,
+                chosen_pipe_width,
+                chosen_pipe_age,
+                chosen_pressure,
+                chosen_flow,
+                row_ref=f"Manual ({chosen_pipe_width}mm {chosen_pipe_type})",
+            )
             st.rerun()
     with c_btn2:
-        if st.button("Reset Grid", use_container_width=True):
+        if st.button("Reset All", use_container_width=True):
             st.session_state.incident_state = None
             st.session_state.awaiting_approval = False
             st.session_state.thread_id = f"grid-{uuid.uuid4().hex[:8]}"
             st.rerun()
 
     st.divider()
-    st.markdown("### 🛡️ Active Guardrails")
-    st.success("Hospital Priority Lock: **ENABLED**")
-    st.info("Human Approval Gate: **ENFORCED**")
-    st.caption(f"Session ID: `{st.session_state.thread_id}`")
+    st.markdown("### 📂 1,000-Row Sensor File")
+    st.success(f"**{len(df_sensors):,}** sensor rows loaded")
+    st.caption(f"Leak Finder: {model_info['algo']}")
+    if model_info["accuracy"] is not None:
+        st.caption(f"Accuracy: **{model_info['accuracy']}%**")
 
 
 # ==============================================================================
-# 6. TOP HERO COMMAND BANNER & 4-STAGE WORKFLOW STEPPER
+# 6. TOP BANNER, 3-STEP QUICK GUIDE & PROGRESS BAR
 # ==============================================================================
 state = st.session_state.incident_state
 is_burst = state is not None
 is_isolated = is_burst and not st.session_state.awaiting_approval
 
 beacon_html = (
-    '<span class="dot-red"></span>ALERT: ACTIVE BREACH'
+    '<span class="dot-red"></span>ALERT: PIPE LEAK DETECTED'
     if (is_burst and not is_isolated)
-    else '<span class="dot-green"></span>SCADA TELEMETRY ONLINE'
+    else '<span class="dot-green"></span>ALL PIPES WORKING NORMAL'
 )
 
 st.markdown(
     f"""
     <div class="hero-banner">
         <div class="hero-top">
-            <div class="hero-title">💧 HydroGuard AI — Municipal Water Grid Command Center</div>
+            <div class="hero-title">💧 HydroGuard AI — Smart City Water Leak Control</div>
             <div class="hero-badge-live">{beacon_html} | {now_ist()}</div>
         </div>
-        <div class="hero-sub">Autonomous Leak Isolation, Non-Revenue Water (NRW) Protection & Urban Infrastructure Decision Support</div>
+        <div class="hero-sub">Finds Underground Pipe Leaks Fast, Protects Hospital Water Supply & Stops Money Waste</div>
         <div class="pill-row">
-            <span class="pill">🏥 District Hospital Feed: Protected (4.2 Bar)</span>
-            <span class="pill">🎯 AMRUT 2.0 Benchmark: <20% NRW Loss</span>
-            <span class="pill">🤖 Engine: LangGraph Multi-Agent + Isolation Forest ML</span>
+            <span class="pill">📊 1,000 Sensor Records Connected</span>
+            <span class="pill">🔧 Selected Pipe: {chosen_pipe_width}mm {chosen_pipe_type} ({chosen_pipe_age} yrs old)</span>
+            <span class="pill">🏥 District Hospital Water: Always Protected</span>
+            <span class="pill">🎯 Govt. AMRUT 2.0 Goal: Keep Water Loss Below 20%</span>
         </div>
+    </div>
+    <div class="guide-strip">
+        <b>👋 Quick Guide (How It Works):</b>
+         <b>Step 1:</b> Pick pipe details on the left and click <b>Test Pipe Leak</b> (or pick any row from the 1,000-row dataset below).
+         →  <b>Step 2:</b> Watch the AI find the leak and protect hospital water.
+         →  <b>Step 3:</b> Click <b>Approve & Send Repair Team</b> to issue the job slip.
     </div>
     """,
     unsafe_allow_html=True,
@@ -733,103 +808,143 @@ s3_cls = "step-active" if st.session_state.awaiting_approval else ("step-done" i
 s4_cls = "step-done" if is_isolated else "step-box"
 
 st1, st2, st3, st4 = st.columns(4)
-st1.markdown(f'<div class="step-box {s1_cls}">① SCADA & ML Anomaly Detection</div>', unsafe_allow_html=True)
-st2.markdown(f'<div class="step-box {s2_cls}">② AI Hydraulic Valve Isolation</div>', unsafe_allow_html=True)
-st3.markdown(f'<div class="step-box {s3_cls}">③ Duty Engineer Safety Sign-Off</div>', unsafe_allow_html=True)
-st4.markdown(f'<div class="step-box {s4_cls}">④ Field Crew & Citizen Dispatch</div>', unsafe_allow_html=True)
+st1.markdown(f'<div class="step-box {s1_cls}">① Leak Detected by Sensors</div>', unsafe_allow_html=True)
+st2.markdown(f'<div class="step-box {s2_cls}">② AI Plans Backup Water Route</div>', unsafe_allow_html=True)
+st3.markdown(f'<div class="step-box {s3_cls}">③ Officer Approves Valve Close</div>', unsafe_allow_html=True)
+st4.markdown(f'<div class="step-box {s4_cls}">④ Repair Team & SMS Sent</div>', unsafe_allow_html=True)
 
 st.write("")
 
 # ==============================================================================
-# 7. EXECUTIVE KPI CARDS
+# 7. FOUR EASY-TO-READ SUMMARY CARDS
 # ==============================================================================
 nrw_hr = state.get("estimated_nrw_loss_inr", 0.0) if state else 0.0
-severity = state.get("severity_level", "NOMINAL") if state else "NOMINAL"
-affected_homes = PIPE_SEGMENTS[st.session_state.active_segment]["households"] if is_burst else 0
+loss_lpm = state.get("calculated_loss_lpm", 0.0) if state else 0.0
+severity = state.get("severity_level", "NORMAL") if state else "NORMAL"
 
 k1, k2, k3, k4 = st.columns(4)
 with k1:
     card_cls = "crit" if (is_burst and not is_isolated) else ("warn" if is_isolated else "safe")
-    sub_txt = "⚠️ Active pipe rupture detected" if (is_burst and not is_isolated) else ("🛠️ Breached main isolated" if is_isolated else "✅ All 7 network nodes balanced")
+    sub_txt = f"From: {st.session_state.dataset_row_ref}" if is_burst else "✅ No leaks in any area"
     st.markdown(
-        f'<div class="kpi-card {card_cls}"><div class="kpi-title">Grid Alert Status</div><div class="kpi-num">{severity}</div><div class="kpi-foot">{sub_txt}</div></div>',
+        f'<div class="kpi-card {card_cls}"><div class="kpi-title">Current Pipe Status</div><div class="kpi-num">{severity}</div><div class="kpi-foot">{sub_txt}</div></div>',
         unsafe_allow_html=True,
     )
 with k2:
-    p_val = "2.20 Bar" if (is_burst and not is_isolated) else ("4.35 Bar" if is_isolated else "4.80 Bar")
-    p_sub = "🔻 Critical drop (Target: 4.8 Bar)" if (is_burst and not is_isolated) else "✅ Operating inside safe 4.0–5.0 Bar"
     st.markdown(
-        f'<div class="kpi-card"><div class="kpi-title">Trunk Line Pressure</div><div class="kpi-num">{p_val}</div><div class="kpi-foot">{p_sub}</div></div>',
+        f'<div class="kpi-card"><div class="kpi-title">Selected Pipe Details</div><div class="kpi-num">{chosen_pipe_width}mm</div><div class="kpi-foot">{chosen_pipe_type} | {chosen_pipe_age} years old</div></div>',
         unsafe_allow_html=True,
     )
 with k3:
     nrw_cls = "crit" if (is_burst and not is_isolated) else "safe"
-    nrw_sub = f"24h Exposure: ₹{nrw_hr * 24:,.0f} if uncontained" if (is_burst and not is_isolated) else (f"Saved ₹{nrw_hr * 24:,.0f}/day via isolation" if is_isolated else "₹0 active burst leakage")
+    nrw_sub = f"Wasting {loss_lpm:,.0f} L/min (₹{nrw_hr * 24:,.0f}/day)" if is_burst else "₹0 wasted right now"
     st.markdown(
-        f'<div class="kpi-card {nrw_cls}"><div class="kpi-title">NRW Revenue Loss Rate</div><div class="kpi-num">₹{nrw_hr:,.0f}/hr</div><div class="kpi-foot">{nrw_sub}</div></div>',
+        f'<div class="kpi-card {nrw_cls}"><div class="kpi-title">Money Lost in Water Leak</div><div class="kpi-num">₹{nrw_hr:,.0f}/hr</div><div class="kpi-foot">{nrw_sub}</div></div>',
         unsafe_allow_html=True,
     )
 with k4:
     st.markdown(
-        f'<div class="kpi-card safe"><div class="kpi-title">Hospital & Citizen Impact</div><div class="kpi-num">100% Safe</div><div class="kpi-foot">Hospital 4.2 Bar | Affected Homes: {affected_homes:,}</div></div>',
+        f'<div class="kpi-card safe"><div class="kpi-title">1,000-Row Sensor Check</div><div class="kpi-num">{len(leaks_only_df)} Leaks</div><div class="kpi-foot">Found across {len(df_sensors):,} sensor rows</div></div>',
         unsafe_allow_html=True,
     )
 
 st.write("")
 
 # ==============================================================================
-# 8. FIVE OPERATIONAL WORKSPACES
+# 8. FIVE CLEAR TABS
 # ==============================================================================
 tab_cmd, tab_ml, tab_citizen, tab_policy, tab_audit = st.tabs(
     [
-        "🗺️ Live Digital Twin & AI Command",
-        "🤖 ML Anomaly Lab (1,000 Sensors)",
-        "🚰 Water Quality & Citizen Alerts",
-        "📊 Future Policy & AMRUT 2.0 Planner",
-        "📋 Work Orders & Audit Trail",
+        "🗺️ Live Pipe Map & AI Control",
+        "📊 1,000-Row Sensor Data & ML",
+        "🚰 Dirty Water Alert & Tankers",
+        "💰 Future Budget & Water Planner",
+        "📋 Repair Job History",
     ]
 )
 
 # ------------------------------------------------------------------------------
-# TAB 1: LIVE DIGITAL TWIN, SCADA DIAL GAUGES & AI AGENT CARDS
+# TAB 1: LIVE PIPE MAP, METERS & AI DECISION CARDS
 # ------------------------------------------------------------------------------
 with tab_cmd:
-    st.markdown('<div class="panel-header">Live SCADA Telemetry Gauges</div>', unsafe_allow_html=True)
-    st.plotly_chart(build_scada_gauges(is_burst, is_isolated), use_container_width=True)
+    st.markdown('<div class="panel-header">Live Pipe Pressure & Water Flow Meters</div>', unsafe_allow_html=True)
+    st.plotly_chart(
+        build_scada_gauges(is_burst, is_isolated, st.session_state.input_pressure_bar, st.session_state.input_flow_lpm),
+        use_container_width=True,
+    )
 
     col_left, col_right = st.columns([1.15, 1.0], gap="large")
 
     with col_left:
-        st.markdown('<div class="panel-header">Interactive Hydraulic Network Digital Twin</div>', unsafe_allow_html=True)
+        st.markdown('<div class="panel-header">Live City Water Pipe Map</div>', unsafe_allow_html=True)
         active_seg = st.session_state.active_segment if is_burst else None
-        st.plotly_chart(build_digital_twin_map(active_seg, is_isolated), use_container_width=True)
-        st.caption("🟢 Protected Hospital Line | 🔴 Active Leak | 🟠 Isolated Segment | 🔵 Bypass Reroute")
+        st.plotly_chart(
+            build_digital_twin_map(
+                active_seg,
+                is_isolated,
+                st.session_state.pipe_type,
+                st.session_state.pipe_width_mm,
+                st.session_state.pipe_age_years,
+            ),
+            use_container_width=True,
+        )
+        st.caption("🟢 Green: Hospital Water Line | 🔴 Red: Broken Pipe | 🟠 Orange: Closed for Repair | 🔵 Blue: Backup Route")
 
-        st.markdown('<div class="panel-header">24-Hour Pressure Telemetry & Backflow Threshold</div>', unsafe_allow_html=True)
-        st.plotly_chart(build_pressure_trend_chart(is_burst, is_isolated), use_container_width=True)
+        st.markdown('<div class="panel-header">📂 Test Using Any Row from Your 1,000-Row Dataset</div>', unsafe_allow_html=True)
+        filter_mode = st.radio(
+            "Choose which rows to view:",
+            ["All 1,000 Sensor Rows", f"Only Rows With Leaks ({len(leaks_only_df)})"],
+            horizontal=True,
+        )
+        selectable_df = leaks_only_df if "Only" in filter_mode and not leaks_only_df.empty else df_sensors
+        chosen_row_idx = st.selectbox(
+            "Pick a Sensor Row from CSV",
+            options=selectable_df.index.tolist(),
+            format_func=lambda idx: f"Row #{idx} — Leak Chance: {df_sensors.loc[idx, 'Leak_Risk_%']}% ({df_sensors.loc[idx, 'AI_Result']})",
+        )
+        st.dataframe(df_sensors.loc[[chosen_row_idx]], hide_index=True, use_container_width=True)
+
+        if st.button("⚡ Send Selected CSV Row to AI", type="primary", use_container_width=True):
+            row = df_sensors.loc[chosen_row_idx]
+            row_pressure = float(row[col_map["pressure"]]) if col_map["pressure"] and pd.notna(row[col_map["pressure"]]) else 2.1
+            row_flow = float(row[col_map["flow"]]) if col_map["flow"] and pd.notna(row[col_map["flow"]]) else 790.0
+            row_mat = str(row[col_map["material"]]) if col_map["material"] and str(row[col_map["material"]]) in PIPE_MATERIALS else chosen_pipe_type
+            row_wid = int(float(row[col_map["width"]])) if col_map["width"] and pd.notna(row[col_map["width"]]) else chosen_pipe_width
+            row_age = int(float(row[col_map["age"]])) if col_map["age"] and pd.notna(row[col_map["age"]]) else chosen_pipe_age
+
+            trigger_emergency_pipeline(
+                chosen_segment,
+                row_mat,
+                max(100, min(1200, row_wid)),
+                max(1, min(50, row_age)),
+                round(row_pressure, 2),
+                round(row_flow, 1),
+                row_ref=f"CSV Row #{chosen_row_idx}",
+            )
+            st.rerun()
 
     with col_right:
-        st.markdown('<div class="panel-header">Autonomous Multi-Agent Reasoning Chain</div>', unsafe_allow_html=True)
+        st.markdown('<div class="panel-header">What the AI Agents Are Doing</div>', unsafe_allow_html=True)
         if not state:
             st.info(
-                "**All Pipelines Nominal.** To run a live emergency drill:\n"
-                "1. Pick a pipeline segment in the left sidebar and click **Simulate Burst**, OR\n"
-                "2. Open **ML Anomaly Lab** and escalate a real anomalous sensor row here."
+                "**No active leak right now.** To see the AI in action:\n"
+                "1. Pick **Pipe Material, Pipe Width, and Age** on the left and click **Test Pipe Leak**, OR\n"
+                "2. Select any row from the **1,000-Row Dataset** below the map and click **Send Selected CSV Row to AI**."
             )
 
             dma_df = pd.DataFrame(
                 [
-                    {"Zone": "DMA-00 Bulk Transmission", "Pressure (Bar)": 5.1, "Health": 94, "Status": "Optimal"},
-                    {"Zone": "DMA-01 Central Medical", "Pressure (Bar)": 4.8, "Health": 82, "Status": "Aging Pipe Watch"},
-                    {"Zone": "DMA-02 Madhapur West", "Pressure (Bar)": 4.4, "Health": 91, "Status": "Optimal"},
-                    {"Zone": "DMA-03 Gachibowli Hub", "Pressure (Bar)": 4.5, "Health": 96, "Status": "Optimal"},
+                    {"City Area": "Zone 0: Main Water Tank", "Pipe Width": "900 mm", "Material": "Concrete", "Pipe Health": 94},
+                    {"City Area": "Zone 1: Hospital Area", "Pipe Width": "600 mm", "Material": "Cast Iron", "Pipe Health": 82},
+                    {"City Area": "Zone 2: Madhapur Homes", "Pipe Width": "450 mm", "Material": "Ductile Iron", "Pipe Health": 91},
+                    {"City Area": "Zone 3: Gachibowli Hub", "Pipe Width": "500 mm", "Material": "Steel", "Pipe Health": 96},
                 ]
             )
-            st.markdown("**District Metered Area (DMA) Live Scorecard**")
+            st.markdown("**Health of City Water Pipes by Area**")
             st.dataframe(
                 dma_df,
                 column_config={
-                    "Health": st.column_config.ProgressColumn("Pipe Health", min_value=0, max_value=100, format="%d%%"),
+                    "Pipe Health": st.column_config.ProgressColumn("Condition", min_value=0, max_value=100, format="%d%%"),
                 },
                 hide_index=True,
                 use_container_width=True,
@@ -839,22 +954,22 @@ with tab_cmd:
                 f"""
                 <div class="agent-card sensor">
                     <div class="agent-header">
-                        <span class="agent-title">1. SCADA Sensor Telemetry Agent</span>
-                        <span class="agent-tag">{state.get('severity_level', 'CRITICAL')}</span>
+                        <span class="agent-title">1. Sensor Alert (What Happened)</span>
+                        <span class="agent-tag">{state.get('severity_level', 'URGENT')}</span>
                     </div>
                     <div class="agent-body">{state.get('alert_message', '')}</div>
                 </div>
                 <div class="agent-card diag">
                     <div class="agent-header">
-                        <span class="agent-title">2. Hydraulic Root-Cause Diagnostic Agent</span>
-                        <span class="agent-tag">TRIANGULATED</span>
+                        <span class="agent-title">2. Leak Check (Why It Broke & Cost)</span>
+                        <span class="agent-tag">{state.get('pipe_width_mm', 600)}mm {state.get('pipe_type', 'Cast Iron')}</span>
                     </div>
                     <div class="agent-body">{state.get('leak_location', '')}</div>
                 </div>
                 <div class="agent-card orch">
                     <div class="agent-header">
-                        <span class="agent-title">3. Grid Orchestrator & Hospital Protection Agent</span>
-                        <span class="agent-tag">BYPASS READY</span>
+                        <span class="agent-title">3. Action Plan (How to Protect Hospital Water)</span>
+                        <span class="agent-tag">BACKUP READY</span>
                     </div>
                     <div class="agent-body">{state.get('orchestrator_decision', '')}</div>
                 </div>
@@ -864,239 +979,205 @@ with tab_cmd:
 
             if st.session_state.awaiting_approval:
                 st.warning(
-                    "**🛡️ Duty Engineer Sign-Off Required:** Execution is paused before shutting main isolation valves and dispatching field crews."
+                    "**🛡️ Waiting for Officer Approval:** The AI will not close major city valves or send workers until you check and approve."
                 )
-                if st.button("✅ Approve Valve Isolation & Dispatch Field Crew", type="primary", use_container_width=True):
+                if st.button("✅ Approve & Send Repair Team", type="primary", use_container_width=True):
                     config = {"configurable": {"thread_id": st.session_state.thread_id}}
-                    with st.spinner("Issuing GPS Field Work Order..."):
+                    with st.spinner("Creating Repair Job Slip..."):
                         final_res = hydro_brain.invoke(None, config=config)
                         st.session_state.incident_state = final_res
                         st.session_state.awaiting_approval = False
                         st.session_state.dispatch_history.insert(
                             0,
                             {
-                                "Timestamp": final_res.get("telemetry_timestamp", now_ist()),
-                                "Segment": st.session_state.active_segment,
-                                "DMA_Zone": PIPE_SEGMENTS[st.session_state.active_segment]["dma"],
-                                "Severity": final_res.get("severity_level", "HIGH"),
-                                "NRW_Saved_INR_Hr": final_res.get("estimated_nrw_loss_inr", 0.0),
+                                "Time": final_res.get("telemetry_timestamp", now_ist()),
+                                "Data Source": final_res.get("dataset_row_ref", "Manual"),
+                                "Location": st.session_state.active_segment,
+                                "Pipe": f"{final_res.get('pipe_width_mm')}mm {final_res.get('pipe_type')}",
+                                "Priority": final_res.get("severity_level", "HIGH"),
+                                "Money Saved (₹/hr)": final_res.get("estimated_nrw_loss_inr", 0.0),
                                 "Ticket": final_res.get("dispatch_ticket", ""),
                             },
                         )
                         st.rerun()
             else:
-                st.markdown("#### 🚚 4. Approved Field Repair Dispatch Ticket")
+                st.markdown("#### 🚚 4. Repair Job Slip Sent to Field Team")
                 st.code(state.get("dispatch_ticket", ""), language="text")
 
 # ------------------------------------------------------------------------------
-# TAB 2: ML ANOMALY DETECTION ON 1,000-ROW SENSOR DATASET
+# TAB 2: 1,000-ROW SENSOR DATASET & MACHINE LEARNING
 # ------------------------------------------------------------------------------
 with tab_ml:
-    st.markdown('<div class="panel-header">Machine Learning Leak Detection (water_leak_detection_1000_rows.csv)</div>', unsafe_allow_html=True)
-    sens_sensitivity = st.slider(
-        "ML Anomaly Sensitivity (Expected Leak Rate %)",
-        min_value=2,
-        max_value=15,
-        value=6,
-        help="Adjusts the Isolation Forest threshold to flag subtle underground leaks vs. major pipe bursts.",
-    )
-    df_sensors = load_and_score_sensors(contamination=sens_sensitivity / 100.0)
-    anomalies_df = df_sensors[df_sensors["AI_Classification"] == "Leak Anomaly"]
+    st.markdown('<div class="panel-header">How Your 1,000-Row Sensor Dataset Is Analyzed</div>', unsafe_allow_html=True)
+    st.caption("Our Machine Learning model scans all 1,000 rows in water_leak_detection_1000_rows.csv to separate normal readings from hidden pipe leaks.")
 
     m1, m2, m3, m4 = st.columns(4)
-    m1.metric("Sensors Monitored", f"{len(df_sensors):,}")
-    m2.metric("ML Flagged Leaks", f"{len(anomalies_df):,}")
-    m3.metric("Detection Algorithm", "Isolation Forest" if HAS_SKLEARN else "Multi-Axis Z-Score")
-    m4.metric("Grid Reliability Score", f"{round(100 - (len(anomalies_df) / max(len(df_sensors), 1)) * 100, 1)}%")
+    m1.metric("Total Sensor Rows", f"{len(df_sensors):,}")
+    m2.metric("Leaks Found by ML", f"{len(leaks_only_df):,}")
+    m3.metric("ML Method Used", model_info["algo"])
+    m4.metric(
+        "Prediction Accuracy",
+        f"{model_info['accuracy']}%" if model_info["accuracy"] is not None else f"{round(100 - len(leaks_only_df) / len(df_sensors) * 100, 1)}%",
+    )
 
-    c_plot, c_action = st.columns([1.3, 1.0], gap="large")
-    num_cols = [c for c in df_sensors.select_dtypes(include=[np.number]).columns if c != "Risk_Score"]
+    num_cols = [c for c in df_sensors.select_dtypes(include=[np.number]).columns if c != "Leak_Risk_%"]
+    c_plot, c_table = st.columns([1.15, 1.0], gap="large")
 
     with c_plot:
         if len(num_cols) >= 2:
-            x_col, y_col = num_cols[0], num_cols[1]
+            x_axis = st.selectbox("Compare Horizontal Value", options=num_cols, index=0)
+            y_axis = st.selectbox("Compare Vertical Value", options=num_cols, index=min(1, len(num_cols) - 1))
             fig_ml = go.Figure()
-            for label, col in [("Normal", "#3B82F6"), ("Leak Anomaly", "#DC2626")]:
-                sub = df_sensors[df_sensors["AI_Classification"] == label]
+            for label, col in [("Normal", "#3B82F6"), ("Leak Found", "#DC2626")]:
+                sub = df_sensors[df_sensors["AI_Result"] == label]
                 fig_ml.add_trace(
                     go.Scatter(
-                        x=sub[x_col],
-                        y=sub[y_col],
+                        x=sub[x_axis],
+                        y=sub[y_axis],
                         mode="markers",
-                        name=label,
-                        marker=dict(color=col, size=9 if label == "Leak Anomaly" else 5, opacity=0.82),
+                        name=f"{label} ({len(sub)} rows)",
+                        marker=dict(color=col, size=8 if label == "Leak Found" else 5, opacity=0.78),
                     )
                 )
             fig_ml.update_layout(
-                title=f"Sensor Telemetry Cluster ({x_col} vs {y_col})",
-                xaxis_title=x_col,
-                yaxis_title=y_col,
-                height=350,
+                title=f"Normal vs. Leak Readings Across 1,000 Rows",
+                xaxis_title=x_axis,
+                yaxis_title=y_axis,
+                height=360,
                 paper_bgcolor="#FFFFFF",
                 plot_bgcolor="#F8FAFC",
             )
             st.plotly_chart(fig_ml, use_container_width=True)
 
-    with c_action:
-        st.markdown("#### 🚨 Escalate Flagged Anomaly to AI Command")
-        st.caption("Select any anomalous row from your CSV dataset to trigger the live LangGraph response.")
-        if not anomalies_df.empty:
-            selected_idx = st.selectbox(
-                "Flagged Sensor Row",
-                options=anomalies_df.index.tolist(),
-                format_func=lambda i: f"Row #{i} — ML Risk Score: {anomalies_df.loc[i, 'Risk_Score']}/100",
-            )
-            st.dataframe(anomalies_df.loc[[selected_idx]], use_container_width=True)
-            target_seg = st.selectbox("Map Sensor to Physical Pipe", options=list(PIPE_SEGMENTS.keys()), key="ml_map_seg")
-            if st.button("⚡ Escalate Sensor Alert to AI Agents", type="primary", use_container_width=True):
-                trigger_emergency_pipeline(target_seg)
-                st.success("Escalated! Switch to the **Live Digital Twin & AI Command** tab to approve isolation.")
-        else:
-            st.success("No anomalies detected at current sensitivity threshold.")
+    with c_table:
+        st.markdown("#### Highest-Risk Leak Rows in Your Dataset")
+        top_leaks = df_sensors.sort_values("Leak_Risk_%", ascending=False).head(15)
+        st.dataframe(top_leaks, height=390, use_container_width=True)
 
-    with st.expander("View Full Flagged Anomalies Data Table"):
-        st.dataframe(anomalies_df.sort_values("Risk_Score", ascending=False), use_container_width=True)
+    with st.expander("View All 1,000 Rows of water_leak_detection_1000_rows.csv"):
+        st.dataframe(df_sensors, use_container_width=True)
 
 # ------------------------------------------------------------------------------
-# TAB 3: PUBLIC HEALTH, WATER QUALITY & BILINGUAL CITIZEN ADVISORIES
+# TAB 3: DIRTY WATER PROTECTION & CITIZEN SMS ALERTS
 # ------------------------------------------------------------------------------
 with tab_citizen:
-    st.markdown('<div class="panel-header">Public Health Protection & Bilingual Citizen Communication</div>', unsafe_allow_html=True)
+    st.markdown('<div class="panel-header">Keeping Drinking Water Safe & Sending Water Tankers</div>', unsafe_allow_html=True)
     st.caption(
-        "When pipe pressure drops below 2.0 Bar, groundwater can seep into drinking mains. "
-        "HydroGuard automatically calculates emergency water tankers and drafts citizen advisories."
+        "Why this matters: When pipe pressure drops below 2.0 Bar, dirty groundwater can enter cracked drinking pipes. "
+        "This tool calculates how many water tankers families need and writes an instant SMS alert."
     )
 
     seg_info = PIPE_SEGMENTS[st.session_state.active_segment]
     homes = seg_info["households"] if is_burst else 0
-    litres_needed = homes * 600
-    tankers_needed = int(np.ceil(litres_needed / 10000)) if homes > 0 else 0
+    tankers_needed = int(np.ceil((homes * 600) / 10000)) if homes > 0 else 0
 
     q1, q2, q3 = st.columns(3)
-    q1.metric("Affected Households", f"{homes:,}")
-    q2.metric("Backflow Contamination Risk", "HIGH (Boil Advisory)" if (is_burst and not is_isolated) else ("MODERATE (Flushing)" if is_isolated else "LOW (Safe)"))
-    q3.metric("10,000L Emergency Tankers Needed", f"{tankers_needed}")
+    q1.metric("Homes Affected", f"{homes:,}")
+    q2.metric("Dirty Water Mixing Risk", "HIGH (Tell People to Boil Water)" if (is_burst and not is_isolated) else ("MEDIUM (Flush Pipe First)" if is_isolated else "LOW (Water is Safe)"))
+    q3.metric("10,000L Water Tankers Needed", f"{tankers_needed}")
 
     st.divider()
     col_sms, col_tanker = st.columns(2, gap="large")
     with col_sms:
-        lang_choice = st.radio("Citizen Broadcast Language", ["English", "తెలుగు (Telugu)"], horizontal=True)
+        lang_choice = st.radio("Choose SMS Language", ["English", "తెలుగు (Telugu)"], horizontal=True)
         if is_burst:
             if lang_choice == "English":
                 advisory_text = (
-                    f"[MUNICIPAL WATER ALERT - {seg_info['dma']}]\n"
-                    f"Emergency pipeline repair is underway near {st.session_state.active_segment}. "
-                    f"Supply is diverted for ~3 hours (District Hospital supply remains unaffected). "
-                    f"Please boil tap water before drinking for 12 hours after supply resumes. Helpline: 155313."
+                    f"[WATER SUPPLY ALERT - {seg_info['zone']}]\n"
+                    f"Urgent repair on {st.session_state.pipe_width_mm}mm {st.session_state.pipe_type} pipe near {st.session_state.active_segment}. "
+                    f"Tap water will pause for ~3 hours (Hospital supply is safe). "
+                    f"Please boil tap water before drinking for 12 hours after supply returns. Free Tanker Helpline: 155313."
                 )
             else:
                 advisory_text = (
-                    f"[మున్సిపల్ నీటి సరఫరా హెచ్చరిక - {seg_info['dma']}]\n"
-                    f"{st.session_state.active_segment} వద్ద అత్యవసర పైప్‌లైన్ మరమ్మత్తు జరుగుతోంది. "
+                    f"[నీటి సరఫరా హెచ్చరిక - {seg_info['zone']}]\n"
+                    f"{st.session_state.active_segment} వద్ద {st.session_state.pipe_width_mm}mm పైప్‌లైన్ మరమ్మత్తు జరుగుతోంది. "
                     f"సుమారు 3 గంటల పాటు నీటి సరఫరా నిలిపివేయబడుతుంది (ఆసుపత్రి సరఫరాకు అంతరాయం లేదు). "
-                    f"సరఫరా పునరుద్ధరించిన తర్వాత 12 గంటల పాటు నీటిని కాచి వడపోసి త్రాగగలరు. హెల్ప్‌లైన్: 155313."
+                    f"నీరు మళ్ళీ వచ్చిన తర్వాత 12 గంటల పాటు కాచి వడపోసి త్రాగండి. ఉచిత ట్యాంకర్ హెల్ప్‌లైన్: 155313."
                 )
         else:
-            advisory_text = (
-                "[MUNICIPAL WATER UPDATE]\n"
-                "All water supply zones are operating at normal pressure and meeting IS 10500 drinking water quality standards."
-            )
-        st.text_area("Ready-to-Broadcast Citizen SMS / WhatsApp", value=advisory_text, height=160)
+            advisory_text = "[WATER SUPPLY UPDATE]\nAll areas have normal water pressure and clean drinking water."
+        st.text_area("Ready-to-Send SMS / WhatsApp Message", value=advisory_text, height=150)
 
     with col_tanker:
-        st.markdown("#### 🚛 Emergency Tanker & Ward Relief Logistics")
+        st.markdown("#### 🚛 Water Tanker Plan for Affected Families")
         if is_burst:
             st.warning(
-                f"**Dispatch Plan for {seg_info['dma']}:**\n"
-                f"- Deploy **{tankers_needed} water tankers** (10,000L capacity each) to serve **{homes:,} households**.\n"
-                f"- Perform residual chlorine checks at tail-end valves before restoring full pressure.\n"
-                f"- Estimated restoration window: **2.5 to 3.5 hours**."
+                f"**What to Do for {seg_info['zone']}:**\n"
+                f"- Send **{tankers_needed} water tankers** (10,000 litres each) to serve **{homes:,} homes**.\n"
+                f"- Clean and test the **{st.session_state.pipe_width_mm}mm {st.session_state.pipe_type}** pipe before turning water back on."
             )
         else:
-            st.success("No emergency water tankers required. Normal piped supply active across all zones.")
+            st.success("No water tankers needed right now. All homes are getting normal tap water.")
 
 # ------------------------------------------------------------------------------
-# TAB 4: FUTURE POLICY, CAPEX & PREDICTIVE INFRASTRUCTURE PLANNER
+# TAB 4: FUTURE BUDGET & WATER-SAVING PLANNER
 # ------------------------------------------------------------------------------
 with tab_policy:
-    st.markdown('<div class="panel-header">Future Decision Support: 5-Year NRW Reduction & Pipe Renewal Planner</div>', unsafe_allow_html=True)
-    st.caption("Aligned with Government of India AMRUT 2.0 Mission Guidelines (Target: Bring Urban Non-Revenue Water below 20%).")
+    st.markdown('<div class="panel-header">Future Planning: How Much Water & Money Can the City Save?</div>', unsafe_allow_html=True)
+    st.caption("Helps city leaders plan budgets to meet the Govt. of India AMRUT 2.0 target (keeping wasted water below 20%).")
 
     p_col1, p_col2 = st.columns([1.0, 1.3], gap="large")
 
     with p_col1:
-        st.markdown("#### 🎛️ City Water Policy Simulator")
-        daily_mld = st.slider("City Daily Water Supply (MLD - Million Litres/Day)", 50, 1000, 250, step=25)
-        current_nrw_pct = st.slider("Current Water Loss / NRW (%)", 20, 55, 38)
-        target_nrw_pct = st.slider("Target NRW % (AMRUT 2.0 Goal: ≤20%)", 10, 30, 18)
-        tariff_per_kl = st.number_input("Water Production + Revenue Cost (₹ per 1,000 Litres)", min_value=10, max_value=100, value=35)
-        capex_crores = st.number_input("Proposed Smart Grid & Pipe Upgrade Budget (₹ Crores)", min_value=1.0, max_value=200.0, value=18.0, step=1.0)
+        daily_mld = st.slider("City Daily Water Supply (Million Litres/Day)", 50, 1000, 250, step=25)
+        current_nrw_pct = st.slider("Current Water Lost in Leaks (%)", 20, 55, 38)
+        target_nrw_pct = st.slider("Goal Water Loss % (Govt. Target: ≤20%)", 10, 30, 18)
+        tariff_per_kl = st.number_input("Cost to Clean & Pump 1,000 Litres (₹)", min_value=10, max_value=100, value=35)
+        capex_crores = st.number_input("Budget for New Pipes & Sensors (₹ Crores)", min_value=1.0, max_value=200.0, value=18.0, step=1.0)
 
         saved_mld = max(0.0, daily_mld * (current_nrw_pct - target_nrw_pct) / 100.0)
         annual_savings_cr = (saved_mld * 1000 * tariff_per_kl * 365) / 1e7
         payback_yrs = round(capex_crores / annual_savings_cr, 1) if annual_savings_cr > 0 else 0.0
 
         st.success(
-            f"**Projected 5-Year Policy Impact:**\n"
-            f"- **Water Saved Daily:** {saved_mld:.1f} Million Litres/day (~{int(saved_mld * 1e6 / 135):,} citizens served)\n"
-            f"- **Annual Financial Recovery:** ₹{annual_savings_cr:.2f} Crores/year\n"
-            f"- **Estimated Capital Payback:** {payback_yrs} years"
+            f"**5-Year Benefit Summary:**\n"
+            f"- **Extra Clean Water Saved:** {saved_mld:.1f} Million Litres every day (enough for ~{int(saved_mld * 1e6 / 135):,} people)\n"
+            f"- **Money Saved Every Year:** ₹{annual_savings_cr:.2f} Crores | **Budget Recovered In:** {payback_yrs} years"
         )
 
     with p_col2:
-        st.markdown("#### 📈 5-Year Cumulative Financial Recovery vs. CapEx")
         years = ["Year 1", "Year 2", "Year 3", "Year 4", "Year 5"]
-        ramp = [0.35, 0.65, 0.85, 1.0, 1.0]
-        cum_savings = np.cumsum([annual_savings_cr * r for r in ramp])
-        budget_line = [capex_crores] * 5
-
+        cum_savings = np.cumsum([annual_savings_cr * r for r in [0.35, 0.65, 0.85, 1.0, 1.0]])
         fig_roi = go.Figure()
-        fig_roi.add_trace(go.Bar(x=years, y=np.round(cum_savings, 2), name="Cumulative Revenue Saved (₹ Cr)", marker_color="#059669"))
-        fig_roi.add_trace(go.Scatter(x=years, y=budget_line, name="Initial CapEx Investment (₹ Cr)", line=dict(color="#DC2626", width=3, dash="dash")))
-        fig_roi.update_layout(
-            height=280,
-            margin=dict(l=15, r=15, t=20, b=15),
-            yaxis_title="₹ Crores",
-            paper_bgcolor="#FFFFFF",
-            plot_bgcolor="#F8FAFC",
-            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
-        )
+        fig_roi.add_trace(go.Bar(x=years, y=np.round(cum_savings, 2), name="Total Money Saved (₹ Crores)", marker_color="#059669"))
+        fig_roi.add_trace(go.Scatter(x=years, y=[capex_crores] * 5, name="Upgrade Budget Spent (₹ Crores)", line=dict(color="#DC2626", width=3, dash="dash")))
+        fig_roi.update_layout(height=260, margin=dict(l=15, r=15, t=20, b=15), yaxis_title="₹ Crores", paper_bgcolor="#FFFFFF", plot_bgcolor="#F8FAFC")
         st.plotly_chart(fig_roi, use_container_width=True)
 
-        st.markdown("#### 🔮 AI Predictive Pipe Replacement Priority")
         grid_inventory = st.text_area(
-            "Aging Pipe Asset Register",
+            "List of Old City Pipes to Check",
             value=(
-                "Valve A to Valve B | Age: 31 yrs | Material: Cast Iron | Night-Flow Drift: +19%\n"
-                "Main Reservoir to Valve A | Age: 28 yrs | Material: Concrete | Pressure Stress: High\n"
-                "Valve B to Madhapur Sector 4 | Age: 19 yrs | Material: Ductile Iron | Condition: Stable\n"
-                "East Ring Main to Gachibowli | Age: 14 yrs | Material: Steel | Condition: Optimal"
+                f"{chosen_segment} | Width: {chosen_pipe_width}mm | Material: {chosen_pipe_type} | Age: {chosen_pipe_age} yrs\n"
+                "Main Reservoir to Valve A | Width: 900mm | Material: Prestressed Concrete | Age: 28 yrs\n"
+                "Valve B to Madhapur Sector 4 | Width: 450mm | Material: Ductile Iron | Age: 19 yrs\n"
+                "East Ring Backup to Gachibowli | Width: 500mm | Material: Galvanized Steel | Age: 14 yrs"
             ),
             height=105,
         )
-        if st.button("🧠 Generate AI CapEx Replacement Recommendation", type="primary", use_container_width=True):
-            with st.spinner("Predictive Agent ranking pipe failure risk..."):
+        if st.button("🧠 Ask AI Which Old Pipe to Replace First", type="primary", use_container_width=True):
+            with st.spinner("Checking pipe ages and materials..."):
                 out = hydro_brain.invoke({"grid_data": grid_inventory}, config={"configurable": {"thread_id": f"capex-{uuid.uuid4().hex[:6]}"}})
                 st.session_state.predictive_result = out.get("predictive_analysis", "")
         if st.session_state.predictive_result:
             st.warning(st.session_state.predictive_result)
 
 # ------------------------------------------------------------------------------
-# TAB 5: FIELD WORK ORDERS & AUDIT TRAIL
+# TAB 5: REPAIR JOB HISTORY
 # ------------------------------------------------------------------------------
 with tab_audit:
-    st.markdown('<div class="panel-header">Approved Field Work Orders & Municipal Audit Log</div>', unsafe_allow_html=True)
+    st.markdown('<div class="panel-header">Past Leaks Fixed & Repair Job Slips</div>', unsafe_allow_html=True)
     if not st.session_state.dispatch_history:
-        st.info("No work orders logged yet in this session. Trigger and approve an incident in Tab 1 to record an audit trail.")
+        st.info("No repair jobs approved yet. Test a leak in Tab 1 and click 'Approve & Send Repair Team' to save a record here.")
     else:
         hist_df = pd.DataFrame(st.session_state.dispatch_history)
-        st.dataframe(hist_df[["Timestamp", "DMA_Zone", "Segment", "Severity", "NRW_Saved_INR_Hr"]], use_container_width=True)
+        st.dataframe(hist_df[["Time", "Data Source", "Location", "Pipe", "Priority", "Money Saved (₹/hr)"]], use_container_width=True)
         st.download_button(
-            "⬇️ Export Municipal Incident Audit (CSV)",
+            "⬇️ Download Repair Report (CSV)",
             data=hist_df.to_csv(index=False).encode("utf-8"),
-            file_name="hydroguard_municipal_audit.csv",
+            file_name="hydroguard_repair_log.csv",
             mime="text/csv",
         )
         for i, row in enumerate(st.session_state.dispatch_history, 1):
-            with st.expander(f"Work Order #{i} | {row['Segment']} ({row['Timestamp']})"):
+            with st.expander(f"Repair Job #{i} | {row['Pipe']} — {row['Location']} ({row['Time']})"):
                 st.code(row["Ticket"], language="text")
