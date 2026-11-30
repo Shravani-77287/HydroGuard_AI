@@ -690,6 +690,47 @@ with st.sidebar:
     st.caption("Smart City Water Leak Control System")
     st.divider()
 
+    st.markdown("### ⚡ Quick 1-Click Demo Scenarios")
+    st.caption("Click any button to test a real-life leak right away:")
+
+    if st.button("🏥 Hospital Main Burst (600mm)", use_container_width=True):
+        trigger_emergency_pipeline(
+            "Valve A and Valve B (Hospital Main Pipe)",
+            "Cast Iron",
+            600,
+            31,
+            1.9,
+            890.0,
+            row_ref="Preset: Hospital Main Burst",
+        )
+        st.rerun()
+
+    if st.button("🏘️ Small Street Pipe Leak (150mm)", use_container_width=True):
+        trigger_emergency_pipeline(
+            "Valve B to Madhapur Sector 4",
+            "PVC",
+            150,
+            9,
+            3.4,
+            420.0,
+            row_ref="Preset: Small Street Leak",
+        )
+        st.rerun()
+
+    if st.button("🌙 Old Main Night Crack (900mm)", use_container_width=True):
+        trigger_emergency_pipeline(
+            "Main Reservoir to Valve A (Main Supply Pipe)",
+            "Prestressed Concrete",
+            900,
+            28,
+            2.4,
+            960.0,
+            row_ref="Preset: Night-Time Main Crack",
+        )
+        st.rerun()
+
+    st.divider()
+    st.markdown("### 🔧 Custom Pipe Controls")
     st.markdown("### 🔧 Test a Pipe Leak")
     chosen_segment = st.selectbox(
         "1. Pick Pipe Location",
