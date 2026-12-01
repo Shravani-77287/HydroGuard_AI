@@ -9,6 +9,12 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from agents import hydro_brain, safe_llm_invoke
+from city_grid import (
+    PIPE_MATERIALS,
+    PIPE_SEGMENTS,
+    build_digital_twin_map,
+    build_scada_gauges,
+)
 
 try:
     from sklearn.ensemble import IsolationForest, RandomForestClassifier
