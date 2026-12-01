@@ -973,6 +973,7 @@ with tab_cmd:
                 "1. Pick **Pipe Material, Pipe Width, and Age** on the left and click **Test Pipe Leak**, OR\n"
                 "2. Select any row from the **1,000-Row Dataset** below the map and click **Send Selected CSV Row to AI**."
             )
+            
 
             dma_df = pd.DataFrame(
                 [
@@ -1043,9 +1044,42 @@ with tab_cmd:
                         )
                         st.rerun()
             else:
+                # Compare 4-hour manual response vs. 15-minute AI isolation
+                loss_lpm = float(state.get("calculated_loss_lpm", 500.0))
+                hourly_inr = float(state.get("estimated_nrw_loss_inr", 2500.0))
+
+                manual_litres = loss_lpm * 240      # 4 hours (240 mins)
+                ai_litres = loss_lpm * 15           # 15 mins
+                saved_litres = manual_litres - ai_litres
+
+                manual_cost = hourly_inr * 4.0
+                saved_cost = manual_cost - (hourly_inr * 0.25)
+
+                st.markdown(
+                    f"""
+                    <div style="background:#FFFFFF; border:1px solid #CBD5E1; border-radius:12px; padding:14px 16px; margin-bottom:14px; box-shadow:0 2px 8px rgba(15,23,42,0.04);">
+                        <div style="font-weight:700; font-size:0.95rem; color:#0F172A; margin-bottom:8px;">
+                            💡 Impact Comparison: Old Manual Way vs. HydroGuard AI
+                        </div>
+                        <div style="display:flex; gap:10px; flex-wrap:wrap;">
+                            <div style="flex:1; min-width:140px; background:#FEF2F2; border:1px solid #FECACA; border-radius:8px; padding:10px;">
+                                <div style="font-size:0.74rem; font-weight:700; color:#991B1B;">❌ MANUAL RESPONSE (4 HRS)</div>
+                                <div style="font-size:1.05rem; font-weight:800; color:#7F1D1D; margin-top:3px;">₹{manual_cost:,.0f} Lost</div>
+                                <div style="font-size:0.78rem; color:#991B1B;">{manual_litres:,.0f} Litres wasted</div>
+                            </div>
+                            <div style="flex:1; min-width:140px; background:#ECFDF5; border:1px solid #A7F3D0; border-radius:8px; padding:10px;">
+                                <div style="font-size:0.74rem; font-weight:700; color:#065F46;">✅ HYDROGUARD AI (15 MINS)</div>
+                                <div style="font-size:1.05rem; font-weight:800; color:#064E3B; margin-top:3px;">₹{saved_cost:,.0f} Saved</div>
+                                <div style="font-size:0.78rem; color:#065F46;">{saved_litres:,.0f} Litres protected</div>
+                            </div>
+                        </div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+
                 st.markdown("#### 🚚 4. Repair Job Slip Sent to Field Team")
                 st.code(state.get("dispatch_ticket", ""), language="text")
-
 # ------------------------------------------------------------------------------
 # TAB 2: 1,000-ROW SENSOR DATASET & MACHINE LEARNING
 # ------------------------------------------------------------------------------
