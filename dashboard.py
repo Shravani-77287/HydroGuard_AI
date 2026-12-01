@@ -8,7 +8,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from agents import hydro_brain
+from agents import hydro_brain, safe_llm_invoke
 
 try:
     from sklearn.ensemble import IsolationForest, RandomForestClassifier
@@ -1095,6 +1095,49 @@ with tab_ml:
         "Prediction Accuracy",
         f"{model_info['accuracy']}%" if model_info["accuracy"] is not None else f"{round(100 - len(leaks_only_df) / len(df_sensors) * 100, 1)}%",
     )
+    st.divider()
+    st.markdown("#### 💬 Ask the Grid (Plain-English Q&A on Your 1,000-Row Dataset)")
+    st.caption("Ask any question about your sensor records in everyday English—no coding or formulas needed.")
+
+    sample_questions = [
+        "Type my own question...",
+        "Which rows in the dataset have the highest leak risk and why?",
+        "How healthy is our overall water network based on these 1,000 sensors?",
+        "What immediate steps should the water board take based on these leaks?",
+    ]
+    picked_q = st.selectbox("Quick Sample Questions", options=sample_questions)
+    custom_q = st.text_input(
+        "Your Question",
+        value="" if picked_q == "Type my own question..." else picked_q,
+        placeholder="e.g., How many leaks were found and which pipe type needs attention?",
+    )
+
+    if st.button("💡 Get Simple Answer", type="primary"):
+        if not custom_q.strip():
+            st.warning("Please type a question or pick one from the dropdown above.")
+        else:
+            top_5_summary = df_sensors.sort_values("Leak_Risk_%", ascending=False).head(5).to_string(index=True)
+            dataset_summary = (
+                f"Total sensor rows: {len(df_sensors)} | "
+                f"Leaks detected: {len(leaks_only_df)} | "
+                f"Normal rows: {len(df_sensors) - len(leaks_only_df)} | "
+                f"ML method: {model_info['algo']}\n"
+                f"Top 5 highest-risk sensor rows:\n{top_5_summary}"
+            )
+            qa_prompt = (
+                f"You are a friendly water supply assistant explaining sensor data to a city officer in simple, everyday English. Avoid jargon.\n"
+                f"Dataset Summary:\n{dataset_summary}\n\n"
+                f"User Question: {custom_q}\n"
+                f"Answer clearly in 3 short sentences using the exact numbers from the dataset summary."
+            )
+            qa_fallback = (
+                f"Out of {len(df_sensors):,} sensor records, our ML model found {len(leaks_only_df):,} suspected pipe leaks "
+                f"and {len(df_sensors) - len(leaks_only_df):,} normal readings. "
+                f"The highest-risk rows show abnormal pressure and flow patterns that should be checked first by our field team."
+            )
+            with st.spinner("Reading your 1,000-row dataset and writing answer..."):
+                answer = safe_llm_invoke(qa_prompt, qa_fallback)
+            st.success(f"**Answer:** {answer}")
 
     num_cols = [c for c in df_sensors.select_dtypes(include=[np.number]).columns if c != "Leak_Risk_%"]
     c_plot, c_table = st.columns([1.15, 1.0], gap="large")
